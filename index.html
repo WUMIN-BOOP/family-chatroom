@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>我们的小聊天室</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:#f3efe9; color:#2b2620; display:flex; flex-direction:column; height:100dvh; }
+  header { padding:14px 16px 10px; text-align:center; background:#fbf8f2; border-bottom:1px solid #e5ddd0; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header p { margin:4px 0 0; font-size:12px; color:#8a7f6f; }
+  #who { display:flex; gap:10px; justify-content:center; padding:18px 16px; }
+  #who button { font-size:16px; padding:12px 26px; border-radius:999px; border:1px solid #d8cbb6; background:#fff; cursor:pointer; }
+  #who button.on { background:#7a5c3e; color:#fff; border-color:#7a5c3e; }
+  #msgs { flex:1; overflow-y:auto; padding:14px 14px 6px; display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; flex-direction:column; max-width:82%; }
+  .row.me { align-self:flex-end; align-items:flex-end; }
+  .row.them { align-self:flex-start; align-items:flex-start; }
+  .name { font-size:11px; color:#8a7f6f; margin:0 4px 3px; }
+  .bubble { padding:10px 14px; border-radius:18px; font-size:16px; line-height:1.45; word-break:break-word; white-space:pre-wrap; }
+  .me .bubble { background:#7a5c3e; color:#fff; border-bottom-right-radius:6px; }
+  .them .bubble { background:#fff; border:1px solid #e8e0d2; border-bottom-left-radius:6px; }
+  .muse .bubble { background:#eef2e6; border-color:#d9e2c8; }
+  #bar { display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:#fbf8f2; border-top:1px solid #e5ddd0; }
+  #text { flex:1; font-size:16px; padding:11px 14px; border-radius:999px; border:1px solid #d8cbb6; outline:none; background:#fff; }
+  #send { font-size:16px; padding:11px 20px; border-radius:999px; border:none; background:#7a5c3e; color:#fff; cursor:pointer; }
+  #send:disabled { opacity:.5; }
+  #err { text-align:center; color:#b0483e; font-size:13px; padding:8px 16px; display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>我们的小聊天室</h1>
+  <p id="sub">选一下你是谁，就可以说话啦</p>
+</header>
+<div id="who">
+  <button data-who="dad">我是爸爸</button>
+  <button data-who="mom">我是妈妈</button>
+</div>
+<div id="err"></div>
+<div id="msgs"></div>
+<div id="bar">
+  <input id="text" placeholder="说点什么…" autocomplete="off" enterkeyhint="send">
+  <button id="send">发送</button>
+</div>
+<script>
+(function () {
+  var params = new URLSearchParams(location.hash.slice(1));
+  var topic = params.get('t') || '';
+  var NAMES = { dad: '爸爸', mom: '妈妈', muse: 'Muse' };
+  var me = localStorage.getItem('famchat-who') || '';
+  var seen = {};
+  var msgsEl = document.getElementById('msgs');
+  var errEl = document.getElementById('err');
+  var textEl = document.getElementById('text');
+  var sendEl = document.getElementById('send');
+
+  function fail(msg) { errEl.textContent = msg; errEl.style.display = 'block'; }
+  if (!topic) { fail('这个链接不完整，请用家人发给你的完整链接打开。'); sendEl.disabled = true; return; }
+
+  function paintWho() {
+    document.querySelectorAll('#who button').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.who === me);
+    });
+    document.getElementById('sub').textContent = me
+      ? '你好，' + NAMES[me] + ' · 我们三个人都在这里'
+      : '选一下你是谁，就可以说话啦';
+  }
+  document.querySelectorAll('#who button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      me = b.dataset.who;
+      localStorage.setItem('famchat-who', me);
+      paintWho();
+      textEl.focus();
+    });
+  });
+  paintWho();
+
+  function render(m) {
+    if (!m || !m.id || seen[m.id]) return;
+    seen[m.id] = 1;
+    var row = document.createElement('div');
+    row.className = 'row ' + (m.from === me ? 'me' : 'them') + (m.from === 'muse' ? ' muse' : '');
+    var name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = NAMES[m.from] || m.from;
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = m.text;
+    row.appendChild(name);
+    row.appendChild(bubble);
+    msgsEl.appendChild(row);
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+
+  function handle(raw) {
+    try {
+      var env = JSON.parse(raw);
+      if (env.event !== 'message' || !env.message) return;
+      render(JSON.parse(env.message));
+    } catch (e) { /* ignore non-chat payloads */ }
+  }
+
+  var es = new EventSource('https://ntfy.adminforge.de/' + encodeURIComponent(topic) + '/sse?since=12h');
+  es.onmessage = function (ev) { handle(ev.data); };
+  es.onerror = function () { /* EventSource reconnects by itself */ };
+
+  function send() {
+    var text = textEl.value.trim();
+    if (!text) return;
+    if (!me) { fail('先选一下你是谁哦。'); return; }
+    errEl.style.display = 'none';
+    var m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), from: me, text: text, ts: Date.now() };
+    sendEl.disabled = true;
+    fetch('https://ntfy.adminforge.de/' + encodeURIComponent(topic), {
+      method: 'POST',
+      body: JSON.stringify(m)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('send failed');
+      textEl.value = '';
+      render(m);
+    }).catch(function () {
+      fail('没发出去，检查一下网络再试。');
+    }).finally(function () { sendEl.disabled = false; textEl.focus(); });
+  }
+  sendEl.addEventListener('click', send);
+  textEl.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') send(); });
+})();
+</script>
+</body>
+</html>
